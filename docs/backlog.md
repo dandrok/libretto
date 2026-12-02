@@ -6,7 +6,7 @@ only records what we noticed and have not decided, with the evidence in the tree
 observation is not re-derived twice. An entry here commits us to nothing. When one is
 picked up it gets a spec commit, then a PR, then this line goes away.
 
-Status: written against v1.12.4. A finished entry is **deleted**, not ticked off —
+Status: written against v1.13.0. A finished entry is **deleted**, not ticked off —
 `CHANGELOG.md` is the record of what shipped, and this file only holds what is still open.
 
 Gate: `spec` means `docs/spec.md` must change in its own commit before any code. `none`
@@ -86,14 +86,12 @@ the substitution set must be in the fingerprint or stale audio replays silently.
 ### B-11 Smaller ones
 
 - Bookmarks, notes, and an explicit `done` — `done` today only happens by reading to the end.
-- `--interactive` (space / n / q): promised in `decisions.md` §3 as optional v0.6, never
-  shipped. Build it or delete the paragraph; a promise in a decisions doc reads like a plan.
 - Shell completions and a man page. A tool that lives in a shell has neither. `clap_complete`
   or `clap_mangen` is a new dependency, so the PR owes the AGENTS.md line saying why the
   standard library cannot do it; the man page alone could be a committed file.
 - `follow` keeps its pause mark only while the player can report a position (`src/play.rs`).
-  `--player ffplay` silently loses that. Saying so on stderr the first time, or probing the
-  socket before promising a pause, is small and honest.
+  A `--player` without mpv's IPC support silently loses that. Saying so on stderr the first
+  time, or probing the socket before promising a pause, is small and honest.
 
 ## Argued for, currently out of scope
 
@@ -105,8 +103,6 @@ part is paid for. The only item here I would actively argue to pull in.
 
 ## Proof gaps
 
-- No test for a malformed OPF, an empty spine, or a `library.json` whose `version` is from
-  the future.
 - `version` exists but no migration table is documented, while AC-18 already special-cases
   one older format by field absence. That rot compounds with every new field.
 

@@ -280,3 +280,45 @@ fn reports_a_file_that_is_not_an_epub() {
 
     assert!(matches!(epub::load(&path), Err(EpubError::Archive { .. })));
 }
+
+#[test]
+fn refuses_a_malformed_opf() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("broken-opf.epub");
+    write_epub(
+        &path,
+        &[
+            ("META-INF/container.xml", CONTAINER),
+            ("OEBPS/content.opf", "<package><metadata>unclosed"),
+        ],
+    );
+
+    assert!(matches!(
+        epub::load(&path),
+        Err(EpubError::Xml {
+            what: "the package document",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn refuses_an_empty_spine() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("empty-spine.epub");
+    let package = opf(
+        Some("Empty Spine"),
+        &[],
+        &[("c1", "ch1.xhtml", "application/xhtml+xml")],
+    );
+    write_epub(
+        &path,
+        &[
+            ("META-INF/container.xml", CONTAINER),
+            ("OEBPS/content.opf", &package),
+            ("OEBPS/ch1.xhtml", &chapter("One", "Real prose here.")),
+        ],
+    );
+
+    assert!(matches!(epub::load(&path), Err(EpubError::NoChapters)));
+}

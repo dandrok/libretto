@@ -163,16 +163,21 @@ impl Sandbox {
         path
     }
 
-    /// Run the binary with the sandbox in charge of every path it can touch.
-    pub fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_libretto"))
+    /// Build a command targeting this sandbox's XDG tree without sharing host state.
+    pub fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_libretto"));
+        command
             .args(args)
             .env("XDG_DATA_HOME", self.root.path().join("data"))
             .env("XDG_CACHE_HOME", self.root.path().join("cache"))
             .env("XDG_CONFIG_HOME", self.root.path().join("config"))
-            .env("HOME", self.root.path())
-            .output()
-            .expect("run libretto")
+            .env("HOME", self.root.path());
+        command
+    }
+
+    /// Run the binary with the sandbox in charge of every path it can touch.
+    pub fn run(&self, args: &[&str]) -> Output {
+        self.command(args).output().expect("run libretto")
     }
 
     pub fn stdout_of(&self, args: &[&str]) -> String {

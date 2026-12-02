@@ -20,7 +20,7 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub quiet: bool,
 
-    /// Wrap the read-along text at this column (default: $COLUMNS, else 80)
+    /// Wrap the read-along text at this column (default: terminal width, else $COLUMNS, else 80)
     #[arg(long, global = true)]
     pub width: Option<usize>,
 

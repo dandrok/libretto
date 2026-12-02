@@ -144,7 +144,11 @@ impl Ui {
     /// size, then `$COLUMNS`, then eighty columns, always with two columns of margin so no
     /// row touches the edge.
     pub fn with_width(quiet: bool, width: Option<usize>) -> Self {
-        let interactive = !quiet && io::stderr().is_terminal();
+        Self::with_width_and_tty(quiet, width, io::stderr().is_terminal())
+    }
+
+    fn with_width_and_tty(quiet: bool, width: Option<usize>, is_tty: bool) -> Self {
+        let interactive = !quiet && is_tty;
         let colour = interactive && std::env::var_os("NO_COLOR").is_none();
         let columns = width
             .or_else(terminal_columns)
@@ -936,6 +940,69 @@ mod tests {
             "no half-escape on a narrow row: {tight:?}"
         );
         assert!(visible_columns(&tight) <= 12, "{tight:?}");
+    }
+
+    #[test]
+    fn quiet_wins_over_a_terminal() {
+        assert!(
+            Ui::with_width_and_tty(false, None, true).interactive(),
+            "a terminal without --quiet is interactive"
+        );
+        assert!(
+            !Ui::with_width_and_tty(true, None, true).interactive(),
+            "--quiet must keep a real terminal non-interactive"
+        );
+        assert!(
+            !Ui::with_width_and_tty(false, None, false).interactive(),
+            "a pipe without --quiet must stay non-interactive"
+        );
+        assert!(!Ui::new(true).interactive());
+    }
+
+    #[test]
+    fn the_player_position_beats_the_wall_clock() {
+        let frozen: Clock = Arc::new(|| {
+            Some(Position {
+                seconds: 2.5,
+                paused: true,
+            })
+        });
+        let started = Instant::now();
+        std::thread::sleep(Duration::from_millis(20));
+
+        let held = moment(Some(&frozen), started, 0);
+        assert_eq!(held.at, 2.5, "a paused player's position does not advance");
+        assert!(held.paused, "and it says why");
+        let paused_bar = bar_line_with(&status(3, 10), Some(0), held.paused, false, 80);
+        assert!(
+            paused_bar.contains(PAUSE_MARK),
+            "a paused player replaces the breath with the pause mark: {paused_bar:?}"
+        );
+
+        let resumed: Clock = Arc::new(|| {
+            Some(Position {
+                seconds: 3.0,
+                paused: false,
+            })
+        });
+        let playing = moment(Some(&resumed), started, 0);
+        assert_eq!(playing.at, 3.0, "a playing player reports its own clock");
+        assert!(!playing.paused, "resuming clears the pause state");
+        let playing_bar = bar_line_with(&status(3, 10), Some(0), playing.paused, false, 80);
+        assert!(
+            playing_bar.contains(breath(0)) && !playing_bar.contains(PAUSE_MARK),
+            "resuming restores the breath and drops the pause mark: {playing_bar:?}"
+        );
+
+        let wall = moment(None, started, 0);
+        assert!(wall.at > 0.0, "without a player the wall clock answers");
+        assert!(!wall.paused, "a wall clock is never paused: it cannot know");
+
+        let silent: Clock = Arc::new(|| None);
+        assert!(
+            moment(Some(&silent), started, 0).at > 0.0,
+            "a player that has not answered yet falls back rather than freezing at zero"
+        );
     }
 
     #[test]

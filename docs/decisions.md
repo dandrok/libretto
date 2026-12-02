@@ -40,12 +40,11 @@ A TUI costs ratatui + crossterm, an event loop, raw-mode and panic-hook handling
 and tests that cannot be written against a terminal — 300–600 lines and a permanent bug class,
 to show text that is already being spoken.
 
-What we do instead, in two steps:
-1. **v1:** one status line on stderr, updated in place: `ch 4/12 · 37/210 · af_heart 1.25x · 04:12/19:40`
-2. **v0.6 (optional):** `--interactive` adds three keys (space, n, q) and nothing else, ~80 lines,
-   off by default, skipped when stdin is not a tty
+What we do instead: one status line on stderr, updated in place (`ch 4/12 · 37/210 · af_heart 1.25x · 04:12/19:40`),
+plus `follow` when the reader wants the current sentence on screen.
 
-The rule: the terminal is for status, not for layout. Anyone wanting a TUI gets `--interactive`.
+The rule: the terminal is for status, not for layout, and the keyboard belongs to the player
+(`mpv`), not to libretto.
 
 ## 4. Architecture
 
@@ -84,9 +83,9 @@ written once. `TtsEngine` and `Player` live in the module they serve rather than
 ## 5. Security standards
 
 - No network except the configured TTS endpoint; URL must parse as http/https, no other scheme
-- Subprocesses: `mpv` when reading, `pdftotext` and `pdfinfo` when importing a PDF. Each
-  resolved from `PATH`, argv built with `Command` — never a shell, never a path from the
-  library file or config
+- Subprocesses: `mpv` (or the user-configured `player` in `config.toml` / `--player`) when reading,
+  `pdftotext` and `pdfinfo` when importing a PDF. Each resolved from `PATH`, argv built with
+  `Command` — never a shell, never a command or path taken from the library file (`library.json`)
 - `add` canonicalises and opens the EPUB read-only; nothing is copied, nothing is rewritten
 - Writes only under `~/.local/share/libretto`, `~/.cache/libretto`, `~/.config/libretto`
 - Atomic writes (temp + rename) for `library.json`; a lock file for concurrent readers

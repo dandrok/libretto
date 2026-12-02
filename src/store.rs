@@ -286,10 +286,24 @@ impl Store {
             Err(source) => return Err(StoreError::Io { source }),
         }
         let text = fs::read_to_string(&path).map_err(|source| StoreError::Io { source })?;
-        serde_json::from_str(&text).map_err(|error| StoreError::Corrupt {
-            path: path.display().to_string(),
-            reason: error.to_string(),
-        })
+        let library: Library = match serde_json::from_str(&text) {
+            Ok(library) => library,
+            Err(error) => {
+                // Check `version` before surfacing a raw serde error so a future schema
+                // with changed fields still explains why this binary refused it.
+                if let Some(version) = future_version(&text) {
+                    return Err(newer_version_error(&path, version));
+                }
+                return Err(StoreError::Corrupt {
+                    path: path.display().to_string(),
+                    reason: error.to_string(),
+                });
+            }
+        };
+        if library.version > VERSION {
+            return Err(newer_version_error(&path, library.version));
+        }
+        Ok(library)
     }
 
     /// Write to a sibling temp file, then rename: a crash mid-write leaves the
@@ -387,6 +401,25 @@ fn lock_is_live_in(path: &Path, proc_root: &Path) -> bool {
         return true; // no way to tell: assume live, refuse rather than double-play
     }
     proc_root.join(pid.to_string()).exists()
+}
+
+fn future_version(text: &str) -> Option<u32> {
+    #[derive(Deserialize)]
+    struct VersionHeader {
+        #[serde(default = "current_version")]
+        version: u32,
+    }
+    serde_json::from_str::<VersionHeader>(text)
+        .ok()
+        .map(|header| header.version)
+        .filter(|version| *version > VERSION)
+}
+
+fn newer_version_error(path: &Path, version: u32) -> StoreError {
+    StoreError::Corrupt {
+        path: path.display().to_string(),
+        reason: format!("library version {version} is newer than supported version {VERSION}"),
+    }
 }
 
 /// The library lists what someone reads, so keep it private to them.
@@ -888,5 +921,37 @@ mod tests {
     fn a_book_with_no_text_has_no_estimate() {
         let book = shaped("empty-6666", &[0, 0], &[0, 0]);
         assert_eq!(book.chars_left(Progress::default()), None);
+    }
+
+    #[test]
+    fn a_library_from_a_future_version_is_refused_as_corrupt() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::at(dir.path());
+        fs::create_dir_all(dir.path()).expect("dir");
+        let body = r#"{"version":99,"books":[],"progress":{},"last_read":null}"#;
+        fs::write(store.library_path(), body).expect("write");
+
+        let err = store
+            .load()
+            .expect_err("a future library version must be refused rather than silently downgraded");
+        assert!(
+            matches!(err, StoreError::Corrupt { ref path, ref reason } if path.ends_with("library.json") && reason.contains("99")),
+            "got {err:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(store.library_path()).expect("still on disk"),
+            body,
+            "the future-version file must remain untouched"
+        );
+
+        let incompatible = r#"{"version":2,"books":"incompatible-v2-shape"}"#;
+        fs::write(store.library_path(), incompatible).expect("write v2");
+        let err = store
+            .load()
+            .expect_err("a future schema with changed fields must still report the version");
+        assert!(
+            matches!(err, StoreError::Corrupt { ref reason, .. } if reason.contains("library version 2 is newer")),
+            "got {err:?}"
+        );
     }
 }

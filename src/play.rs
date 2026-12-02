@@ -57,7 +57,7 @@ pub trait Player {
 }
 
 /// The system player. argv only — never a shell string, and the program name is
-/// resolved from `PATH` so `--player ffplay` works.
+/// resolved from `PATH` so `--player` works with any mpv-compatible binary or test stub.
 ///
 /// mpv is also given a private IPC socket, which is the only way to learn where playback
 /// is and whether it is paused. A player that ignores the flag simply never answers, and

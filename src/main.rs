@@ -389,6 +389,11 @@ fn read(
     following: bool,
     width: Option<usize>,
 ) -> Result<(), AppError> {
+    // One reader at a time: take the lock before loading the index or parsing the
+    // book so a second reader fails fast (exit 5) instead of reading stale state or
+    // spending seconds converting a PDF first.
+    let _lock = store.lock()?;
+
     let mut library = store.load()?;
     // Cloned: the progress closure below mutates the library while this is read.
     let mut record = pick_book(&library, request.id.as_deref())?.clone();
@@ -452,9 +457,6 @@ fn read(
             .saturating_add(request.skip)
     }
     .min(sentences.len());
-
-    // One reader at a time: two processes on one position would fight over it.
-    let _lock = store.lock()?;
 
     let template = SpeechRequest {
         text: String::new(),
