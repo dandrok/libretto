@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.13.1](https://github.com/dandrok/libretto/compare/v1.13.0...v1.13.1) - 2026-12-02
+
+### Fixed
+
+- *(read)* acquire library lock before loading or parsing the book
+- *(store)* refuse future library versions and close EPUB/store proof gaps
+- *(pdf)* cap pdftotext stdout read instead of buffering unbounded output
+
+### Other
+
+- *(ui)* restore AC-17 and AC-21 tests cited in spec.md
+- *(cli)* sync --width help text and Mpv player doc comment
+- sync version headers and reconcile stale player/width/interactive docs
+
 ## [1.13.0](https://github.com/dandrok/libretto/compare/v1.12.7...v1.13.0) - 2026-11-24
 
 ### Added
