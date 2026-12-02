@@ -11,8 +11,9 @@
 //! and a PDF whose layout the plain extraction scrambles (two columns). Both produce
 //! word salad, and word salad read aloud for eight hours is worse than an error.
 
+use std::io::Read;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::epub::{Book, Chapter};
 
@@ -100,27 +101,106 @@ fn extract(path: &Path, layout: bool) -> Result<String, PdfError> {
         command.arg("-layout");
     }
     command.arg(path).arg("-");
+    extract_command_with_limit(&mut command, path, MAX_TEXT_BYTES)
+}
 
-    let output = command.output().map_err(|error| match error.kind() {
+/// Bound diagnostic stderr captured from a PDF helper so noisy warnings cannot
+/// grow without limit either.
+const MAX_STDERR_BYTES: usize = 64 * 1024;
+
+fn extract_command_with_limit(
+    command: &mut Command,
+    path: &Path,
+    limit: usize,
+) -> Result<String, PdfError> {
+    let shown = path.display().to_string();
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => PdfError::NoTool,
         _ => PdfError::Io {
-            path: path.display().to_string(),
+            path: shown.clone(),
             reason: error.to_string(),
         },
     })?;
-    if !output.status.success() {
+
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
         return Err(PdfError::Io {
-            path: path.display().to_string(),
-            reason: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            path: shown,
+            reason: "missing stdout pipe".to_string(),
         });
+    };
+    let stderr = child.stderr.take();
+
+    std::thread::scope(|scope| {
+        let stderr_handle =
+            scope.spawn(move || stderr.map(|reader| read_stderr_bounded(reader, MAX_STDERR_BYTES)));
+
+        let stdout_result = read_up_to(stdout, limit);
+        match stdout_result {
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stderr_handle.join();
+                Err(PdfError::Io {
+                    path: shown,
+                    reason: error.to_string(),
+                })
+            }
+            Ok((_, true)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stderr_handle.join();
+                Err(PdfError::Io {
+                    path: shown,
+                    reason: format!("text layer is larger than {limit} bytes"),
+                })
+            }
+            Ok((bytes, false)) => {
+                let status = child.wait().map_err(|error| PdfError::Io {
+                    path: shown.clone(),
+                    reason: error.to_string(),
+                })?;
+                let stderr_bytes = stderr_handle.join().ok().flatten().unwrap_or_default();
+                if !status.success() {
+                    return Err(PdfError::Io {
+                        path: shown,
+                        reason: String::from_utf8_lossy(&stderr_bytes).trim().to_string(),
+                    });
+                }
+                Ok(String::from_utf8_lossy(&bytes).into_owned())
+            }
+        }
+    })
+}
+
+fn read_up_to(mut reader: impl Read, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut bytes = Vec::new();
+    reader
+        .by_ref()
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    let exceeded = bytes.len() > limit;
+    if exceeded {
+        bytes.truncate(limit);
     }
-    if output.stdout.len() > MAX_TEXT_BYTES {
-        return Err(PdfError::Io {
-            path: path.display().to_string(),
-            reason: format!("text layer is larger than {MAX_TEXT_BYTES} bytes"),
-        });
+    Ok((bytes, exceeded))
+}
+
+fn read_stderr_bounded(mut reader: impl Read, limit: usize) -> Vec<u8> {
+    let Ok((bytes, exceeded)) = read_up_to(&mut reader, limit) else {
+        return Vec::new();
+    };
+    if exceeded {
+        // Drain any remaining stderr so the child cannot block on a full pipe
+        // while stdout is still active.
+        let _ = std::io::copy(&mut reader, &mut std::io::sink());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    bytes
 }
 
 /// The PDF's own title metadata, when the producer wrote a usable one.
@@ -669,5 +749,56 @@ mod tests {
     fn pages_split_on_form_feed_and_empty_pages_are_dropped() {
         let pages = split_pages("one\u{c}two\u{c}\u{c}three");
         assert_eq!(pages, vec!["one", "two", "three"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extract_refuses_stdout_past_the_byte_limit() {
+        let mut exact = Command::new("head");
+        exact.args(["-c", "100", "/dev/zero"]);
+        let ok = extract_command_with_limit(&mut exact, Path::new("exact.pdf"), 100)
+            .expect("exact limit is allowed");
+        assert_eq!(ok.len(), 100);
+
+        let mut over = Command::new("head");
+        over.args(["-c", "101", "/dev/zero"]);
+        let err = extract_command_with_limit(&mut over, Path::new("big.pdf"), 100)
+            .expect_err("one byte over the limit must be refused");
+        assert!(
+            err.to_string().contains("larger than 100 bytes"),
+            "unexpected error: {err}"
+        );
+
+        let mut infinite = Command::new("yes");
+        let err = extract_command_with_limit(&mut infinite, Path::new("stream.pdf"), 128)
+            .expect_err("unbounded stream must be stopped at the limit, not buffered to EOF");
+        assert!(
+            err.to_string().contains("larger than 128 bytes"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn extract_surfaces_missing_tool_and_nonzero_stderr() {
+        let mut missing = Command::new("libretto-nonexistent-pdf-helper");
+        assert!(matches!(
+            extract_command_with_limit(&mut missing, Path::new("a.pdf"), 1024),
+            Err(PdfError::NoTool)
+        ));
+
+        #[cfg(unix)]
+        {
+            let mut failing = Command::new("ls");
+            failing.arg("/libretto-definitely-missing-path-for-test");
+            let err = extract_command_with_limit(&mut failing, Path::new("a.pdf"), 1024)
+                .expect_err("non-zero exit must fail");
+            assert!(matches!(err, PdfError::Io { .. }), "got {err:?}");
+            assert!(!err.to_string().ends_with(": "), "captures stderr: {err}");
+
+            let mut stdin_reader = Command::new("cat");
+            let out = extract_command_with_limit(&mut stdin_reader, Path::new("-"), 128)
+                .expect("null stdin reaches EOF immediately instead of blocking on parent stdin");
+            assert!(out.is_empty());
+        }
     }
 }
