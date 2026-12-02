@@ -213,10 +213,11 @@ on the tagged tree.
   `src/estimate.rs::tests::a_duration_is_read_in_the_units_a_listener_says`,
   `src/play.rs::tests::the_run_stops_at_a_sentence_boundary_once_the_time_is_up`
 
-Proven at the store layer only: exit 5 for a second concurrent reader
-(`src/store.rs::a_lock_held_by_this_process_is_respected`,
-`src/store.rs::a_stale_lock_from_a_dead_process_is_recovered`). No integration test spawns
-two binaries and asserts the code.
+- AC-30: a second concurrent reader exits 5 before hashing, parsing or synthesizing the book,
+  leaving the active reader's lock intact; a lock left by a dead pid is recovered —
+  `tests/cli_read.rs::a_second_concurrent_reader_exits_5_without_parsing_the_book`,
+  `src/store.rs::tests::a_lock_held_by_this_process_is_respected`,
+  `src/store.rs::tests::a_stale_lock_from_a_dead_process_is_recovered`
 
 ## 4. Data
 
@@ -278,7 +279,8 @@ Playback and synthesis:
 - `--for 30m` stops between sentences, never inside one, and its window begins at the first
   sentence rather than at the open, so a book that took ten seconds to parse still gets
   thirty minutes of listening; the budget is one run, and a run is one chapter
-- a second reader on the same library exits 5; a lock left by a dead pid is recovered
+- a second reader on the same library exits 5 before hashing or opening the book; a lock left
+  by a dead pid is recovered
 - a corrupt library, or one whose `version` is newer than this build supports, is reported with
   its path and never overwritten (exit 6)
 - a changed source file is refused with exit 4 until it is refreshed; `refresh` never
