@@ -279,7 +279,8 @@ Playback and synthesis:
   sentence rather than at the open, so a book that took ten seconds to parse still gets
   thirty minutes of listening; the budget is one run, and a run is one chapter
 - a second reader on the same library exits 5; a lock left by a dead pid is recovered
-- a corrupt library is reported with its path and never overwritten (exit 6)
+- a corrupt library, or one whose `version` is newer than this build supports, is reported with
+  its path and never overwritten (exit 6)
 - a changed source file is refused with exit 4 until it is refreshed; `refresh` never
   deletes the entry, never changes the `id` the position is keyed on, and clamps a stored
   position that now falls past the end rather than treating it as an error
