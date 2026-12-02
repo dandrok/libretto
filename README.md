@@ -41,7 +41,7 @@ cd libretto && cargo install --path . --locked
 Check the build before you rely on it — `doctor` names whatever is missing:
 
 ```bash
-libretto --version    # libretto 1.12.2
+libretto --version    # libretto 1.13.0
 libretto doctor
 ```
 
@@ -97,9 +97,9 @@ instead of pushing the terminal around.
 
 **The clock is the player's, not a stopwatch.** `follow` asks mpv where playback is over a
 private socket, so a paused book holds its word and the bar stops breathing — the circle is
-replaced by `❚❚` while the audio is held. A player that cannot answer (`--player ffplay`)
-falls back to a clock started at launch: it keeps moving while paused, which is the price of
-the fallback.
+replaced by `❚❚` while the audio is held. A player that cannot answer (such as an
+mpv-compatible wrapper without IPC) falls back to a clock started at launch: it keeps moving
+while paused, which is the price of the fallback.
 
 **The underlined word comes from the voice itself** whenever the server can say. Kokoro serves
 `/dev/captioned_speech` next to `/v1/audio/speech`, returning per-word offsets made during
@@ -113,7 +113,7 @@ in the config file. Positive lags the voice, negative leads. The last part of th
 audio stack's — the player reports where the decoder is and the sound arrives later — so it is
 a property of your machine, not of the book.
 
-`--width N` (else `$COLUMNS`, else 80) decides where the text wraps. Piped, or with
+`--width N` (else the terminal width, `$COLUMNS`, else 80) decides where the text wraps. Piped, or with
 `--quiet`, `follow` is byte-for-byte `read`.
 
 [Back to contents](#contents)
@@ -204,7 +204,8 @@ Anything that speaks the OpenAI `/audio/speech` shape works too: Edge, Gemini, a
 another machine on your LAN.
 
 **A player.** `mpv` by default. `--player` takes any program that plays a file and exits — it
-receives `--no-video --really-quiet <file>`, so it expects mpv's flags.
+receives `--no-video --really-quiet` (plus `--input-ipc-server=<socket>` on Unix) followed by
+`<file>`, so it expects mpv's flags.
 
 **A book.** A DRM-free EPUB, or a PDF with a text layer. MOBI and AZW are not supported.
 

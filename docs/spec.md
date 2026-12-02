@@ -1,7 +1,7 @@
 ---
 feature: libretto
 risk: [filesystem, spawn, third-party]
-status: implemented — v1.12.4
+status: implemented — v1.13.0
 owner: dandrok
 assumptions:
   - "Kokoro-FastAPI stays OpenAI-compatible at /v1/audio/speech (ASSUMPTION: endpoint rewrite in one file if it changes)"
@@ -288,9 +288,9 @@ Playback and synthesis:
 
 - Isolation: the only outbound request is to the configured endpoint, which must parse as
   http(s).
-- Subprocesses: `mpv` when reading; `pdftotext` and `pdfinfo` for PDF import only. Argv
-  built with `Command`, never a shell string; no program name and no path is taken from the
-  library file or the config.
+- Subprocesses: `mpv` (or the configured `player`) when reading; `pdftotext` and `pdfinfo` for
+  PDF import only. Argv built with `Command`, never a shell string; no program name and no path
+  is taken from the library file (`library.json`).
 - Writes: only the three XDG directories above. The source book is opened read-only.
 - Limits: 400 characters per sentence; 32 MiB of audio per sentence; 16 MiB per EPUB entry
   and 64 MiB of prose per book; prefetch default 5, capped at 64; speed clamped to 0.25–4.0;
