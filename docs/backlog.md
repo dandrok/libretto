@@ -103,8 +103,6 @@ part is paid for. The only item here I would actively argue to pull in.
 
 ## Proof gaps
 
-- No test for a malformed OPF, an empty spine, or a `library.json` whose `version` is from
-  the future.
 - `version` exists but no migration table is documented, while AC-18 already special-cases
   one older format by field absence. That rot compounds with every new field.
 
