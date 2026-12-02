@@ -1,4 +1,4 @@
-//! AC-4, AC-6, AC-7, AC-8, AC-29: the `read` command's contract.
+//! AC-4, AC-6, AC-7, AC-8, AC-29, AC-30: the `read` command's contract.
 //!
 //! Playback runs with `--player true` — resolved from PATH, never an absolute
 //! path, because macOS keeps it in /usr/bin while Linux has it in /bin.
@@ -775,4 +775,128 @@ fn read_adds_the_character_counts_a_1_3_0_index_lacks() {
         json["books"][0]["sentence_counts"].is_array(),
         "the counts 1.3.0 wrote are left alone"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_second_concurrent_reader_exits_5_without_parsing_the_book() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Child, Stdio};
+    use std::time::{Duration, Instant};
+
+    struct ChildGuard {
+        child: Option<Child>,
+        hold: std::path::PathBuf,
+    }
+
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.hold);
+            if let Some(mut child) = self.child.take() {
+                let deadline = Instant::now() + Duration::from_secs(1);
+                while Instant::now() < deadline {
+                    if let Ok(Some(_)) = child.try_wait() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    let sandbox = Sandbox::new();
+    let fake = FakeTts::start(Reply::Audio(AUDIO.to_vec()));
+    let book = sandbox.book(
+        "lockable.epub",
+        Some("Lockable Book"),
+        &[("One", "First sentence. Second sentence.")],
+    );
+    sandbox.stdout_of(&["add", book.to_str().expect("path")]);
+
+    let ready = sandbox.root().join("player-ready");
+    let hold = sandbox.root().join("player-hold");
+    std::fs::write(&hold, b"hold").expect("create hold");
+    let player = sandbox.root().join("gate-player");
+    std::fs::write(
+        &player,
+        "#!/bin/sh\n: > \"$LIBRETTO_TEST_READY\"\ni=0\nwhile [ -f \"$LIBRETTO_TEST_HOLD\" ] && [ \"$i\" -lt 250 ]; do\n  i=$((i + 1))\n  sleep 0.02\ndone\n",
+    )
+    .expect("player script");
+    std::fs::set_permissions(&player, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let endpoint = fake.endpoint();
+    let mut cmd = sandbox.command(&[
+        "read",
+        "lockable",
+        "--player",
+        player.to_str().expect("player path"),
+        "--endpoint",
+        &endpoint,
+        "--sentences",
+        "1",
+    ]);
+    cmd.env("LIBRETTO_TEST_READY", &ready)
+        .env("LIBRETTO_TEST_HOLD", &hold)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let first = cmd.spawn().expect("spawn first reader");
+    let mut guard = ChildGuard {
+        child: Some(first),
+        hold: hold.clone(),
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ready.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "first reader did not enter playback within 5s"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // First reader already loaded the EPUB before playback; removing the file proves
+    // the second reader fails on the lock (exit 5) instead of hashing/parsing first (exit 4).
+    std::fs::remove_file(&book).expect("remove source book");
+    let hits_while_reading = fake.hits();
+
+    let second = sandbox.run(&[
+        "read",
+        "lockable",
+        "--player",
+        "true",
+        "--endpoint",
+        &endpoint,
+    ]);
+    let stderr = String::from_utf8_lossy(&second.stderr);
+    assert_eq!(
+        second.status.code(),
+        Some(5),
+        "second concurrent reader must exit 5 before parsing: stderr={stderr}"
+    );
+    assert!(
+        stderr.contains("already reading another book"),
+        "expected lock message, got: {stderr}"
+    );
+    assert!(second.stdout.is_empty(), "nothing printed to stdout");
+    assert_eq!(
+        fake.hits(),
+        hits_while_reading,
+        "second reader must not issue TTS requests"
+    );
+    assert!(
+        sandbox.data_dir().join("library.lock").exists(),
+        "active reader lock stays on disk"
+    );
+
+    std::fs::remove_file(&hold).expect("release first reader");
+    let status = guard
+        .child
+        .take()
+        .expect("child present")
+        .wait()
+        .expect("wait first reader");
+    assert!(status.success(), "first reader finishes cleanly: {status}");
+    assert_eq!(position(&sandbox, "lockable"), (0, 1));
 }
